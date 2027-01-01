@@ -35,15 +35,17 @@ export interface CandidateAddress {
 export interface RewriteCandidateOptions {
   /**
    * The address advertised in place of every routable upstream candidate; a field left out keeps
-   * the candidate's own value. A function receives the addresses of the answer's candidates. Omit
-   * it to keep the routable candidates at their own address.
+   * the candidate's own value. When no candidate is routable, as behind a NAT, an `ip` is
+   * advertised for the private ones instead. A function receives the addresses of the answer's
+   * candidates. Omit it to keep the routable candidates at their own address.
    */
   mapAddress?:
     | Partial<CandidateAddress>
     | ((addresses: CandidateAddress[], c: JoinContext) => Partial<CandidateAddress>);
   /**
-   * What to send when no candidate survives. Defaults to `'original'`, which returns the answer
-   * untouched, trading the address leak for a connection that can still complete.
+   * What to do with the upstream's candidates when none is routable. Defaults to `'original'`,
+   * which keeps them next to any that `mapAddress` adds, trading the address leak for a connection
+   * that can still complete, such as one from the upstream's own network.
    */
   fallback?: 'drop' | 'original';
   /**
@@ -56,6 +58,7 @@ export interface RewriteCandidateOptions {
 // Strips the client's candidates from the offer and keeps only the answer's candidates a remote
 // client can reach: candidates without a global IP address are dropped, host candidates are
 // dropped once a NAT-traversing candidate exists, and the survivors are readdressed to `mapAddress`.
+// An upstream behind a NAT may have no routable candidate, so its private ones are then readdressed.
 // The connection line follows the first survivor.
 export function rewriteCandidates(
   options: RewriteCandidateOptions = {},
@@ -90,11 +93,14 @@ export function rewriteCandidates(
         : mapAddress;
 
     const routable = candidates.filter(({ fields }) => !isPrivateAddress(fields[ADDRESS]));
-    const hasNonHost = routable.some(({ fields }) => fields[TYPE] !== 'host');
+    const keepOriginal = routable.length === 0 && fallback === 'original';
+    const eligible = routable.length === 0 && advertise?.ip !== undefined ? candidates : routable;
+    // Behind a port mapping, only the reflexive candidate carries the public port.
+    const hasNonHost = eligible.some(({ fields }) => fields[TYPE] !== 'host');
     const kept = new Map<number, string>();
     const seen = new Set<string>();
     let defaultAddress: string | undefined;
-    for (const { index, fields } of routable) {
+    for (const { index, fields } of eligible) {
       if (hasNonHost && fields[TYPE] === 'host') continue;
 
       const rewritten = fields.slice();
@@ -116,13 +122,16 @@ export function rewriteCandidates(
       defaultAddress ??= rewritten[ADDRESS];
       kept.set(index, CANDIDATE_PREFIX + rewritten.join(' '));
     }
-    if (kept.size === 0 && fallback === 'original') return new Response(answer, response);
+    if (kept.size === 0 && keepOriginal) return new Response(answer, response);
 
-    const out = lines.flatMap(
-      (line, index) =>
-        kept.get(index) ??
-        (line.startsWith(CANDIDATE_PREFIX) ? [] : rewriteConnection(line, defaultAddress)),
-    );
+    const out = lines.flatMap((line, index) => {
+      const rewritten = kept.get(index) ?? [];
+      // A client on the upstream's network may not reach the advertised address, so offer both.
+      if (keepOriginal) return [line].concat(rewritten);
+      return line.startsWith(CANDIDATE_PREFIX)
+        ? rewritten
+        : rewriteConnection(line, defaultAddress);
+    });
     return new Response(out.join('\r\n'), response);
   };
 }

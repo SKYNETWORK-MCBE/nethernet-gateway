@@ -32,6 +32,14 @@ const REFLEXIVE = [
   `a=candidate:3387171477 1 udp 1685855999 ${UPSTREAM} 49132 typ srflx raddr 2001:db8:142:be52:f504:acd3:1f8a:6394 rport 19132 generation 0 network-id 6`,
 ];
 
+// BDS 1.26.70 with an IPv4 `server-public-ip` and `server-udp-ports=29489:19132`: the public
+// address and port are reported for IPv4 only.
+const PORT_MAPPED = [
+  'a=candidate:1 1 udp 2122194687 192.168.0.11 19132 typ host generation 0 network-id 1',
+  `a=candidate:2 1 udp 1685987071 ${UPSTREAM} 29489 typ srflx raddr 192.168.0.11 rport 19132 generation 0 network-id 1`,
+  'a=candidate:3 1 udp 2122262783 2001:db8:142::1 19132 typ host generation 0 network-id 2',
+];
+
 const { serve, closeAll } = createTestServers();
 
 afterEach(closeAll);
@@ -134,6 +142,31 @@ describe('rewriteCandidates', () => {
       expect(candidatesOf(text)).toEqual([expect.stringContaining(`typ ${type}`)]);
     },
   );
+
+  it('keeps the host candidates of a family without a NAT-traversing candidate', async () => {
+    const { text } = await run({}, sdp(...PORT_MAPPED));
+
+    expect(candidatesOf(text)).toEqual([
+      `a=candidate:2 1 udp 1685987071 ${UPSTREAM} 29489 typ srflx raddr 0.0.0.0 rport 0 generation 0 network-id 1`,
+      PORT_MAPPED[2],
+    ]);
+  });
+
+  it('drops the host candidates of the family a NAT-traversing candidate is in', async () => {
+    const reflexive = REFLEXIVE[2].replaceAll(UPSTREAM, '2001:db8:1::20');
+    const { text } = await run({}, sdp(HOSTS[2], reflexive));
+
+    expect(candidatesOf(text)).toEqual([expect.stringContaining('2001:db8:1::20 49132 typ srflx')]);
+  });
+
+  // At the one advertised address, the IPv6 host candidate would carry a port that is not mapped.
+  it('treats the candidates as one family when mapAddress gives an ip', async () => {
+    const { text } = await run({ mapAddress: { ip: ADVERTISE.ip } }, sdp(...PORT_MAPPED));
+
+    expect(candidatesOf(text)).toEqual([
+      `a=candidate:2 1 udp 1685987071 ${ADVERTISE.ip} 29489 typ srflx raddr 0.0.0.0 rport 0 generation 0 network-id 1`,
+    ]);
+  });
 
   it('keeps host candidates when only private candidates traverse NAT', async () => {
     const privateReflexive = REFLEXIVE[0].replace(UPSTREAM, '192.168.0.11');
@@ -380,6 +413,7 @@ describe('rewriteCandidates', () => {
     const { text } = await run({}, sdp(...HOSTS, ...REFLEXIVE));
 
     expect(candidatesOf(text)).toEqual([
+      ...HOSTS.slice(2),
       `a=candidate:3387171477 1 udp 1685790463 ${UPSTREAM} 49132 typ srflx raddr 0.0.0.0 rport 0 generation 0 network-id 1`,
     ]);
   });

@@ -352,7 +352,7 @@ gateway.use('info', (c, next) => {
 });
 ```
 
-Older clients, and some requests from newer ones, send no query parameters. A missing or malformed value is `undefined`, and the request is still forwarded. A replacement request passed to `next()` is parsed again. The values are supplied by the client and can be forged.
+Older clients, and some requests from newer ones, send no query parameters. `platform` is `-1` when the client reports its platform as [unknown](https://github.com/Mojang/bedrock-protocol-docs/blob/main/json/BuildPlatform.json). A missing or malformed value is `undefined`, and the request is still forwarded. A replacement request passed to `next()` is parsed again. The values are supplied by the client and can be forged.
 
 ### Read untrusted client identity
 

@@ -88,7 +88,7 @@ export interface ClientInfo {
   readonly version: string | undefined;
   /** Network protocol version. */
   readonly protocol: number | undefined;
-  /** Client build platform. */
+  /** Client build platform, or `-1` when the client reports it as unknown. */
   readonly platform: number | undefined;
   /** The client's Network ID, which its following join request uses. */
   readonly networkId: string | undefined;

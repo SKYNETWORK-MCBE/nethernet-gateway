@@ -502,15 +502,16 @@ function clientInfo(url: URL): ClientInfo {
   return {
     version: params.get('version') || undefined,
     protocol: integer(params.get('protocol')),
-    platform: integer(params.get('platform')),
+    platform: integer(params.get('platform'), true),
     networkId: params.get('id') || undefined,
   };
 }
 
-function integer(value: string | null): number | undefined {
-  if (value === null || !/^\d+$/u.test(value)) return undefined;
+function integer(value: string | null, signed = false): number | undefined {
+  if (value === null || !(signed ? /^-?\d+$/u : /^\d+$/u).test(value)) return undefined;
   const number = Number(value);
-  return Number.isSafeInteger(number) ? number : undefined;
+  // `|| 0` turns the `-0` of a `-0` value into `0`.
+  return Number.isSafeInteger(number) ? number || 0 : undefined;
 }
 
 type Observation = (status: number) => void;

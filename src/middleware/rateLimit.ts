@@ -15,6 +15,11 @@ export interface RateLimitOptions<CTX extends GatewayContext = GatewayContext> {
   windowMs: number;
   /** Every applicable rule must have capacity before a request is passed downstream. */
   rules: readonly RateLimitRule<CTX>[];
+  /**
+   * Status of the response to a request over a limit, from 400 to 599. Defaults to `429`, for
+   * which the Minecraft client has no message of its own.
+   */
+  status?: number;
 }
 
 interface RateLimitEntry {
@@ -34,7 +39,7 @@ interface RateLimitState {
 function createRateLimit<CTX extends GatewayContext = GatewayContext>(
   options: RateLimitOptions<CTX>,
 ): GatewayMiddleware<CTX> {
-  const { windowMs } = options;
+  const { windowMs, status = 429 } = options;
   if (!Number.isFinite(windowMs) || windowMs <= 0) {
     throw new TypeError('windowMs must be a positive finite number');
   }
@@ -54,6 +59,9 @@ function createRateLimit<CTX extends GatewayContext = GatewayContext>(
     }
     return { ...rule, entries: new Map() };
   });
+  if (!Number.isInteger(status) || status < 400 || status > 599) {
+    throw new TypeError('status must be an integer from 400 to 599');
+  }
   let nextSweepAt = 0;
 
   return async (context, next) => {
@@ -100,7 +108,7 @@ function createRateLimit<CTX extends GatewayContext = GatewayContext>(
       );
       const headers = rateLimitHeaders(selected, now);
       headers.set('Retry-After', headers.get('RateLimit-Reset')!);
-      return new Response('Too Many Requests', { status: 429, headers });
+      return new Response('Too Many Requests', { status, headers });
     }
 
     for (const { entry } of counters) entry.timestamps.push(now);

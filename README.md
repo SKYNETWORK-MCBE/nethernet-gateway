@@ -501,13 +501,30 @@ gateway.on('info', ({ url, client }) => {
   console.log('Server information requested:', url, client.version);
 });
 
-gateway.on('join', ({ status, networkId, untrustedIdentity, identity }) => {
-  if (status !== 200) return; // the upstream or a middleware rejected the join
+gateway.on('join', ({ status, errorCode, networkId, untrustedIdentity, identity }) => {
+  if (status !== 200 || errorCode !== undefined) {
+    // the upstream or a middleware rejected the join
+    console.log('Rejected:', networkId, status, errorCode);
+    return;
+  }
   console.log('Joined:', networkId, identity?.gamertag ?? untrustedIdentity.gamertag);
 });
 ```
 
 These events fire once for each valid request forwarded upstream, after the final response is known. They do not fire for early middleware responses or rejected join offers. `status` is the status of the response sent to the client, after every middleware has run: an unreachable upstream gives `502`, one that exceeds `upstreamTimeout` gives `504`, and a middleware that replaces the response or throws after `next()` gives its own status or `500`. The event includes the final URL (path and query string), direct peer address, and a detached `Headers` snapshot. `info` also includes the final `client` information, and `join` includes the final Network ID and identities after any request replacement; like `c.identity`, its `identity` exists only on a gateway with `verifyClientToken`. The `untrustedIdentity` values are client-supplied and must not be used for authorization. An exception in a listener is reported through `requestError` with source `listener` without changing the HTTP response.
+
+BDS can answer a failed join with `200` and only a NetherNet error code in the body, such as `37` when it does not accept the client's identity. The gateway passes this answer on unchanged, so `status` is `200`, and reports the code as `errorCode`. Anything that reads only the status, such as `logger()`, shows such a join as `200`.
+
+`errorCode` is `undefined` when the upstream sent no code. It is the upstream's code even when a middleware replaces the response. `NetherNetErrorCode` names the known codes:
+
+```ts
+import { NetherNetErrorCode } from 'nethernet-gateway';
+
+gateway.on('join', ({ errorCode, networkId }) => {
+  if (errorCode === undefined) return;
+  console.log('Upstream error:', networkId, NetherNetErrorCode[errorCode] ?? errorCode);
+});
+```
 
 Every event also carries the request's `env` and `executionCtx`, as middleware reads them from `c`. Listeners are not awaited, so on Cloudflare Workers pass async work to `waitUntil`:
 

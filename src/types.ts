@@ -127,6 +127,12 @@ export type JoinIdentity<Verified extends boolean = boolean> = [Verified] extend
 export interface NetherNetGatewayJoinEventBase<
   E extends GatewayEnv = GatewayEnv,
 > extends NetherNetGatewayRequestEvent<E> {
+  /**
+   * The error code the upstream answered with in place of an SDP answer, or `undefined` if it sent
+   * none. BDS sends it with status `200`, so check it as well as `status` to detect a failed join.
+   * Compare it with `NetherNetErrorCode`, which may not list every code.
+   */
+  readonly errorCode: number | undefined;
   readonly networkId: string;
   /** Client-supplied claims that may be forged. Never use these for authorization. */
   readonly untrustedIdentity: UntrustedNetherNetIdentity;

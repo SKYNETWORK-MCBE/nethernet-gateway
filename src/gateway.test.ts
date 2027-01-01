@@ -9,6 +9,7 @@ import { exportJWK, FlattenedSign, generateKeyPair } from 'jose';
 import { afterEach, describe, expect, expectTypeOf, it } from 'vite-plus/test';
 import { getConnInfo as getWorkersConnInfo } from './cloudflare-workers';
 import { getConnInfo, getRequestListener, serve as serveNode } from './node';
+import { NetherNetErrorCode } from './enums';
 import { NetherNetGateway } from './gateway';
 import {
   createTestServers,
@@ -472,6 +473,82 @@ describe('NetherNetGateway', () => {
 
     expect(statusAtResponse).toEqual([200, 409]);
     expect(statuses).toEqual([200, 409, 500, 502]);
+  });
+
+  it.each([NetherNetErrorCode.IdentityNotAllowed, NetherNetErrorCode.None, 999])(
+    'reports upstream error code %i without changing the response',
+    async (code) => {
+      const upstream = await serve((_req, res) => {
+        res.setHeader('content-type', 'application/sdp');
+        res.setHeader('x-upstream', 'bds');
+        res.end(String(code));
+      });
+      const gateway = new NetherNetGateway({ upstream });
+      const seen: [number, string][] = [];
+      const events: NetherNetGatewayJoinEvent[] = [];
+      gateway.use('join', async (_c, next) => {
+        const response = await next();
+        seen.push([response.status, await response.clone().text()]);
+        return response;
+      });
+      gateway.on('join', (event) => events.push(event));
+
+      const response = await gateway.fetch(
+        new Request('http://gateway.example/v1/join/1', { method: 'POST', body: untrustedOffer() }),
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toBe('application/sdp');
+      expect(response.headers.get('x-upstream')).toBe('bds');
+      expect(await response.text()).toBe(String(code));
+      expect(seen).toEqual([[200, String(code)]]);
+      expect(events).toMatchObject([{ status: 200, errorCode: code }]);
+    },
+  );
+
+  it('reports the upstream error code after a middleware replaces the response', async () => {
+    const upstream = await serve((_req, res) => {
+      res.end('37');
+    });
+    const gateway = new NetherNetGateway({ upstream });
+    const events: NetherNetGatewayJoinEvent[] = [];
+    gateway.use('join', async (_c, next) => {
+      await next();
+      return new Response('Replaced', { status: 409 });
+    });
+    gateway.on('join', (event) => events.push(event));
+
+    await gateway.fetch(
+      new Request('http://gateway.example/v1/join/1', { method: 'POST', body: untrustedOffer() }),
+    );
+
+    expect(events).toMatchObject([{ status: 409, errorCode: 37 }]);
+  });
+
+  it('reads an error code only from a successful join response without an SDP', async () => {
+    const answers = [
+      { status: 200, body: 'v=0\r\ns=37\r\n' },
+      { status: 200, body: '' },
+      { status: 400, body: '37' },
+    ];
+    for (const { status, body } of answers) {
+      const upstream = await serve((_req, res) => {
+        res.statusCode = status;
+        res.end(body);
+      });
+      const gateway = new NetherNetGateway({ upstream });
+      const events: NetherNetGatewayJoinEvent[] = [];
+      gateway.on('join', (event) => events.push(event));
+
+      const join = await gateway.fetch(
+        new Request('http://gateway.example/v1/join/1', { method: 'POST', body: untrustedOffer() }),
+      );
+
+      expect(join.status).toBe(status);
+      expect(await join.text()).toBe(body);
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ status, errorCode: undefined });
+    }
   });
 
   it('resolves the upstream from the context after middleware replaces the request', async () => {

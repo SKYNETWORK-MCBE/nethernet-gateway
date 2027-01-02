@@ -441,7 +441,7 @@ Treat this as an early rejection only; repeat the authoritative BAN check after 
 
 ### Rewrite ICE candidates
 
-A gateway that does not share an address with the game server leaves both sides advertising ICE candidates the other cannot reach. `rewriteCandidates` removes the client's candidates from the offer before it reaches the upstream server. In the upstream answer it keeps only the routable candidates: candidates without a global IP address, such as private or mDNS ones, are dropped, host candidates are dropped once a NAT-traversing candidate exists, and the survivors are readdressed to `mapAddress`.
+A gateway that does not share an address with the game server leaves both sides advertising ICE candidates the other cannot reach. `rewriteCandidates` removes the client's candidates from the offer before it reaches the upstream server. In the upstream answer it keeps only the routable candidates: candidates without a global IP address, such as private or mDNS ones, are dropped, host candidates are dropped once a NAT-traversing candidate of the same address family exists, and the survivors are readdressed to `mapAddress`. An IPv4 reflexive candidate therefore leaves a global IPv6 host candidate in place. With an `ip` in `mapAddress`, every candidate is advertised at that one address and counts as one family.
 
 ```ts
 import { NetherNetGateway, rewriteCandidates } from 'nethernet-gateway';

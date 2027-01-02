@@ -57,7 +57,8 @@ export interface RewriteCandidateOptions {
 
 // Strips the client's candidates from the offer and keeps only the answer's candidates a remote
 // client can reach: candidates without a global IP address are dropped, host candidates are
-// dropped once a NAT-traversing candidate exists, and the survivors are readdressed to `mapAddress`.
+// dropped once a NAT-traversing candidate of their address family exists, and the survivors are
+// readdressed to `mapAddress`.
 // An upstream behind a NAT may have no routable candidate, so its private ones are then readdressed.
 // The connection line follows the first survivor.
 export function rewriteCandidates(
@@ -95,13 +96,18 @@ export function rewriteCandidates(
     const routable = candidates.filter(({ fields }) => !isPrivateAddress(fields[ADDRESS]));
     const keepOriginal = routable.length === 0 && fallback === 'original';
     const eligible = routable.length === 0 && advertise?.ip !== undefined ? candidates : routable;
-    // Behind a port mapping, only the reflexive candidate carries the public port.
-    const hasNonHost = eligible.some(({ fields }) => fields[TYPE] !== 'host');
+    // Candidates are compared by the family of the address they are advertised at.
+    const family = (fields: string[]) => isIP(advertise?.ip ?? fields[ADDRESS]);
+    // Behind a port mapping, only the reflexive candidate carries the public port. A family
+    // without one has no such mapping, so its host candidates are reachable as they are.
+    const traversed = new Set(
+      eligible.filter(({ fields }) => fields[TYPE] !== 'host').map(({ fields }) => family(fields)),
+    );
     const kept = new Map<number, string>();
     const seen = new Set<string>();
     let defaultAddress: string | undefined;
     for (const { index, fields } of eligible) {
-      if (hasNonHost && fields[TYPE] === 'host') continue;
+      if (fields[TYPE] === 'host' && traversed.has(family(fields))) continue;
 
       const rewritten = fields.slice();
       if (advertise) {

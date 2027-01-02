@@ -146,6 +146,19 @@ itself, and a signal that aborts after `upstreamTimeout`. The timeout still appl
 does not honor the signal. To send a different URL, pass your own object:
 `{ fetch: (request) => c.env.BDS.fetch(new Request(url, request)) }`.
 
+### Responses while BDS starts
+
+BDS accepts signaling requests before it has finished starting. BDS 1.26.70.3 took more than ten
+seconds from its `Accepting clients` log line to answer in full, which it did once it logged
+`Server started.`. Until then it answers:
+
+- `GET /v1/join` with `200` and an empty body
+- `POST /v1/join/{networkId}` with `200` and an SDP answer without ICE candidates, which gives the
+  client no address to connect to
+
+The gateway passes both on unchanged, so the `join` event reports such a join with status `200`. A
+middleware can tell these responses by the empty body and by the missing `a=candidate:` lines.
+
 ## Middleware
 
 Calling `use()` with a middleware applies it to every request before routing. It can return its own response or call `next()` to wrap the downstream response. Every middleware receives its own request clone and parsed URL, so reading the body or changing `c.url` does not affect later middleware. Changes to `c.req.headers` are carried forward when `next()` is called. Pass a replacement `Request` to `next()` to change the downstream method, URL, or body and routing.
@@ -329,14 +342,18 @@ const gateway = new NetherNetGateway({
 
 gateway.use('info', async (_c, next) => {
   const response = await next(); // retrieve the upstream server info
-  const info = (await response.json()) as NetherNetServerInfo;
+  const body = await response.clone().text();
+  if (!response.ok || body === '') return response; // no server information to change
 
+  const info = JSON.parse(body) as NetherNetServerInfo;
   return Response.json({
     ...info,
     name: 'Modified Server Name',
   });
 });
 ```
+
+Not every response carries server information. BDS answers `200` with an empty body when `enable-lan-visibility=false` is set and [while it starts](#responses-while-bds-starts), and a failed request, such as the `502` for an unreachable upstream, has none either. Parsing such a body as JSON throws, which makes the gateway answer `500`.
 
 ### Read client information
 

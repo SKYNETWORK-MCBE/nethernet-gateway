@@ -326,14 +326,18 @@ class Gateway<E extends GatewayEnv, out Verified extends boolean> extends Emitte
   ): Promise<Response> {
     // Snapshot the forwarded request, but emit only once the final response is known.
     let observation: Observation | undefined;
+    let errorCode: number | undefined;
     let response: Response;
     try {
       response = await runMiddleware(
         middleware,
         context,
-        (current) => {
+        async (current) => {
           observation = observe?.(current);
-          return this.proxy(current);
+          const response = await this.proxy(current);
+          // Read before a middleware can replace the upstream's answer.
+          if (observation) errorCode = await readErrorCode(response);
+          return response;
         },
         replace,
       );
@@ -341,7 +345,7 @@ class Gateway<E extends GatewayEnv, out Verified extends boolean> extends Emitte
       this.emitRequestError('middleware', error, context.req.method, context.req.url, context);
       response = new Response('Internal Server Error', { status: 500 });
     }
-    observation?.(response.status);
+    observation?.(response.status, errorCode);
     return response;
   }
 
@@ -356,13 +360,14 @@ class Gateway<E extends GatewayEnv, out Verified extends boolean> extends Emitte
       env: context.env,
       executionCtx: context.executionCtx,
     };
-    return (status) => {
+    return (status, errorCode) => {
       try {
         if (event === 'join') {
           const join = context as JoinContext;
           (this as Emitter<NetherNetGatewayEvents>).emit('join', {
             ...common,
             status,
+            errorCode,
             networkId: join.networkId,
             untrustedIdentity: join.untrustedIdentity,
             identity: join.identity,
@@ -488,6 +493,13 @@ function forwardResponse(response: Response, body: ArrayBuffer): Response {
   });
 }
 
+// BDS reports a failed join as `200` with only the error code in the body, in place of the SDP.
+async function readErrorCode(response: Response): Promise<number | undefined> {
+  if (response.status !== 200) return undefined;
+  const body = await response.clone().text();
+  return /^\s*\d+\s*$/u.test(body) ? Number(body) : undefined;
+}
+
 function requestTarget(value: string): string {
   try {
     const url = new URL(value);
@@ -513,7 +525,7 @@ function integer(value: string | null): number | undefined {
   return Number.isSafeInteger(number) ? number : undefined;
 }
 
-type Observation = (status: number) => void;
+type Observation = (status: number, errorCode: number | undefined) => void;
 
 type ReplaceContext<CTX extends GatewayContext> = (
   context: CTX,

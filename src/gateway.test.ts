@@ -315,7 +315,10 @@ describe('NetherNetGateway', () => {
       `${address}/v1/join?version=1.26.60.30&protocol=2225&platform=8&id=5779639000310264761`,
     );
     await fetch(`${address}/v1/join`);
-    await fetch(`${address}/v1/join?version=&protocol=abc&platform=-1&id=`);
+    await fetch(`${address}/v1/join?version=&protocol=abc&platform=8x&id=`);
+    // The protocol's BuildPlatform lists -1 as unknown; only the platform may be negative.
+    await fetch(`${address}/v1/join?protocol=-1&platform=-1`);
+    await fetch(`${address}/v1/join?platform=-0`);
 
     const full = {
       version: '1.26.60.30',
@@ -329,8 +332,9 @@ describe('NetherNetGateway', () => {
       platform: undefined,
       networkId: undefined,
     };
-    expect(contexts).toEqual([full, empty, empty]);
-    expect(events).toEqual([full, empty, empty]);
+    const expected = [full, empty, empty, { ...empty, platform: -1 }, { ...empty, platform: 0 }];
+    expect(contexts).toEqual(expected);
+    expect(events).toEqual(expected);
   });
 
   it('parses client info again from a replacement info request', async () => {

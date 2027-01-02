@@ -164,21 +164,65 @@ describe('rewriteCandidates', () => {
     expect(candidatesOf(text)).toHaveLength(length);
   });
 
+  // BDS 1.26.70 shares one UDP port across its interfaces.
+  it('readdresses private host candidates when none is routable with the drop fallback', async () => {
+    const { text } = await run(
+      { mapAddress: { ip: ADVERTISE.ip }, fallback: 'drop' },
+      withConnection(
+        'IP4 192.168.0.11',
+        'a=candidate:1 1 udp 2122194687 192.168.0.11 19132 typ host generation 0 network-id 1',
+        'a=candidate:2 1 udp 2122262783 fd12:3456::1 19132 typ host generation 0 network-id 2',
+      ),
+    );
+
+    expect(candidatesOf(text)).toEqual([
+      `a=candidate:1 1 udp 2122194687 ${ADVERTISE.ip} 19132 typ host generation 0 network-id 1`,
+    ]);
+    expect(connectionOf(text)).toBe(`c=IN IP4 ${ADVERTISE.ip}`);
+  });
+
+  // With `server-udp-ports=29489:19132`, BDS reports the public port at its private address.
+  it('prefers a private reflexive candidate, which carries the mapped port', async () => {
+    const { text } = await run(
+      { mapAddress: { ip: ADVERTISE.ip }, fallback: 'drop' },
+      sdp(
+        'a=candidate:1 1 udp 2122260223 192.168.0.11 19132 typ host generation 0',
+        'a=candidate:2 1 udp 1686052607 192.168.0.11 29489 typ srflx raddr 192.168.0.11 rport 19132 generation 0',
+      ),
+    );
+
+    expect(candidatesOf(text)).toEqual([
+      `a=candidate:2 1 udp 1686052607 ${ADVERTISE.ip} 29489 typ srflx raddr 0.0.0.0 rport 0 generation 0`,
+    ]);
+  });
+
+  // A router without NAT loopback leaves the advertised address unreachable from its own network.
+  it('keeps the private candidates next to the readdressed one by default', async () => {
+    const host = 'a=candidate:1 1 udp 2122260223 192.168.0.11 19132 typ host generation 0';
+    const answer = withConnection('IP4 192.168.0.11', host);
+    const { text } = await run({ mapAddress: { ip: ADVERTISE.ip } }, answer);
+
+    expect(text).toBe(
+      answer.replace(host, [host, host.replace('192.168.0.11', ADVERTISE.ip)].join('\r\n')),
+    );
+  });
+
   it('returns the original answer when no candidate survives', async () => {
     const answer = sdp(HOSTS[0], HOSTS[1]);
-    const { response, text } = await run({ mapAddress: ADVERTISE }, answer, {
+    const mapAddress = { port: ADVERTISE.port };
+    const { response, text } = await run({ mapAddress }, answer, {
       init: { status: 201, headers: { 'x-upstream': '1' } },
     });
 
     expect(text).toBe(answer);
     expect(response.status).toBe(201);
     expect(response.headers.get('x-upstream')).toBe('1');
-    expect((await run({ mapAddress: ADVERTISE, fallback: 'original' }, answer)).text).toBe(answer);
+    expect((await run({ mapAddress, fallback: 'original' }, answer)).text).toBe(answer);
   });
 
   it('drops every candidate when no candidate survives with the drop fallback', async () => {
     const answer = sdp(HOSTS[0], HOSTS[1]);
-    const { text } = await run({ mapAddress: ADVERTISE, fallback: 'drop' }, answer);
+    const { text } = await run({ mapAddress: { port: ADVERTISE.port }, fallback: 'drop' }, answer);
 
     expect(text).toBe(sdp());
   });
@@ -204,7 +248,7 @@ describe('rewriteCandidates', () => {
     ['IP6 2001:db8:142:be52:3fc0:6fa7:f85a:5a07', 'c=IN IP6 ::'],
   ])('hides the connection address %s when the drop fallback keeps none', async (from, line) => {
     const answer = withConnection(from, HOSTS[0], HOSTS[1]);
-    const { text } = await run({ mapAddress: ADVERTISE, fallback: 'drop' }, answer);
+    const { text } = await run({ fallback: 'drop' }, answer);
 
     expect(connectionOf(text)).toBe(line);
   });
@@ -212,7 +256,7 @@ describe('rewriteCandidates', () => {
   it('keeps the connection line of the original answer when no candidate survives', async () => {
     const answer = withConnection('IP4 172.29.112.1', HOSTS[0], HOSTS[1]);
 
-    expect((await run({ mapAddress: ADVERTISE }, answer)).text).toBe(answer);
+    expect((await run({}, answer)).text).toBe(answer);
   });
 
   it('returns answers without candidates untouched', async () => {
@@ -253,7 +297,7 @@ describe('rewriteCandidates', () => {
     ['upstream.example.com', false],
   ])('treats %s as routable: %s', async (address, routable) => {
     const candidate = `a=candidate:1 1 udp 2122260223 ${address} 51594 typ host generation 0`;
-    const { text } = await run({ mapAddress: ADVERTISE, fallback: 'drop' }, sdp(candidate));
+    const { text } = await run({ fallback: 'drop' }, sdp(candidate));
 
     expect(candidatesOf(text)).toHaveLength(routable ? 1 : 0);
   });

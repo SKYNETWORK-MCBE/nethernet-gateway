@@ -470,9 +470,11 @@ gateway.use(
 );
 ```
 
-When no candidate survives, the answer is returned unchanged, private candidates included, so the connection can still complete. Set `fallback: 'drop'` to remove the candidates instead.
+An upstream server behind a NAT may have only private candidates. When no candidate is routable and `mapAddress` gives an `ip`, the private candidates are readdressed to it instead, so forward the UDP port they advertise to the server. With a BDS port mapping such as `server-udp-ports=29489:19132`, that is the public port, `29489`.
 
-The connection line (`c=`) of the answer repeats the address of the upstream server's default candidate. It is replaced with the address of the first kept candidate, or with `0.0.0.0` or `::` when `fallback: 'drop'` keeps none. A connection line that is already `0.0.0.0` or `::` is left as it is.
+When no candidate is routable, the answer also keeps its private candidates, so a client on the server's own network can still connect. Set `fallback: 'drop'` to remove them instead.
+
+The connection line (`c=`) of the answer repeats the address of the upstream server's default candidate. It is replaced with the address of the first kept candidate, or with `0.0.0.0` or `::` when `fallback: 'drop'` keeps none. A connection line that is already `0.0.0.0` or `::`, or that belongs to an answer keeping its private candidates, is left as it is.
 
 The related address of a reflexive or relayed candidate exposes the upstream server's own address. By default it is replaced with `0.0.0.0` or `::` and port `0`. Pass an object to replace only the `ip` or `port` it sets, leaving the other field as the upstream sent it, or `false` to keep the related address. A `port` that is not an integer from 0 to 65535 makes `rewriteCandidates` throw a `RangeError`. Error responses from the upstream server are passed through unchanged.
 

@@ -232,6 +232,20 @@ necessarily the entire quota. When a limit is exceeded, the middleware returns
 With multiple rules, the headers report one applicable rule, not a separate set of values for each
 rule. On a 429 response, `Retry-After` is the time until all blocking rules have at least one slot.
 
+The Minecraft client chooses its disconnect message from the status of a refused join. According to
+[notes on the 1.26.50 client](https://github.com/CloudburstMC/Network/blob/e4981b82ac9648cd1540fd4fac8d450ca8a3603e/docs/client-disconnect-reasons.md),
+it shows `401` as not authenticated, `403` as not allowed, and `503` as a full server, and has no
+message of its own for `429`. Set `status` to answer with another status from 400 to 599 in place
+of `429`. The body and headers stay the same:
+
+```ts
+rateLimit({
+  windowMs: 60_000,
+  rules: [rateLimit.ip(3)],
+  status: 503, // the client reports a full server
+});
+```
+
 Key functions can limit by any other value; returning `undefined` skips that rule for the request.
 The helpers return ordinary rule objects, so helpers and manually defined rules can be combined.
 
@@ -308,7 +322,8 @@ gateway.use(
 Rules are checked in order. Each check counts the request against that binding, and the first rule
 that rejects it returns `429 Too Many Requests`, with `Retry-After` when `retryAfter` is set. Later
 rules are not checked. The bindings report only whether a request is allowed, so passing responses
-carry no `RateLimit-*` headers. The `ip` key needs `getConnInfo`, as with `rateLimit`.
+carry no `RateLimit-*` headers. The `ip` key needs `getConnInfo`, as with `rateLimit`. Set `status`
+to answer with another status in place of `429`, as with `rateLimit`.
 
 Cloudflare counts approximately and separately in each Cloudflare location, so a request can pass
 a limit that has just been reached. Use these bindings to slow down individual clients by IP address

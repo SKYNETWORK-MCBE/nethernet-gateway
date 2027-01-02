@@ -83,6 +83,20 @@ describe('rateLimitBinding', () => {
     expect(skipped.keys).toEqual([]);
   });
 
+  it('rejects with the given status', async () => {
+    const middleware = rateLimitBinding({
+      rules: [{ limiter: () => new FakeBinding(0), key: 'global' }],
+      retryAfter: 60,
+      status: 503,
+    });
+
+    const blocked = await middleware(context(), ok);
+
+    expect(blocked.status).toBe(503);
+    expect(await blocked.text()).toBe('Too Many Requests');
+    expect(blocked.headers.get('retry-after')).toBe('60');
+  });
+
   it('fails before counting when an ip rule has no address', async () => {
     const counted = new FakeBinding();
     const middleware = rateLimitBinding({
@@ -104,6 +118,8 @@ describe('rateLimitBinding', () => {
     [{ rules: [{ limiter: 'binding', key: 'ip' }] }, 'limiter'],
     [{ rules: [{ limiter: () => new FakeBinding(), key: 'unknown' }] }, 'key'],
     [{ rules: [{ limiter: () => new FakeBinding(), key: 'ip' }], retryAfter: 1.5 }, 'retryAfter'],
+    [{ rules: [{ limiter: () => new FakeBinding(), key: 'ip' }], status: 200 }, 'status'],
+    [{ rules: [{ limiter: () => new FakeBinding(), key: 'ip' }], status: 600 }, 'status'],
   ])('rejects invalid options %#', (options, name) => {
     expect(() => rateLimitBinding(options as never)).toThrow(name);
   });

@@ -45,6 +45,18 @@ describe('rateLimit', () => {
     expect(calls).toBe(2);
   });
 
+  it('answers a request over the limit with the given status', async () => {
+    const middleware = rateLimit({ windowMs: 60_000, rules: [rateLimit.ip(1)], status: 503 });
+    const next = async () => new Response('OK');
+
+    expect((await middleware(context(), next)).status).toBe(200);
+    const blocked = await middleware(context(), next);
+
+    expect(blocked.status).toBe(503);
+    expect(await blocked.text()).toBe('Too Many Requests');
+    expect(blocked.headers.get('retry-after')).toBe('60');
+  });
+
   it('starts a new counter after the window expires', async () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
     const middleware = rateLimit({
@@ -201,6 +213,9 @@ describe('rateLimit', () => {
     [{ windowMs: 1_000, rules: [] }, 'rules'],
     [{ windowMs: 1_000, rules: [{ key: 'ip', limit: 0 }] }, 'limit'],
     [{ windowMs: 1_000, rules: [{ key: 'unknown', limit: 1 }] }, 'key'],
+    [{ windowMs: 1_000, rules: [{ key: 'ip', limit: 1 }], status: 200 }, 'status'],
+    [{ windowMs: 1_000, rules: [{ key: 'ip', limit: 1 }], status: 600 }, 'status'],
+    [{ windowMs: 1_000, rules: [{ key: 'ip', limit: 1 }], status: 429.5 }, 'status'],
   ])('rejects invalid options %#', (options, name) => {
     expect(() => rateLimit(options as RateLimitOptions)).toThrow(name);
   });

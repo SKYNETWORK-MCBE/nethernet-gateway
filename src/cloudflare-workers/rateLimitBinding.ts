@@ -16,8 +16,13 @@ export interface RateLimitBindingRule<CTX extends GatewayContext = GatewayContex
 export interface RateLimitBindingOptions<CTX extends GatewayContext = GatewayContext> {
   /** Checked in order; the first rule without capacity rejects the request. */
   rules: readonly RateLimitBindingRule<CTX>[];
-  /** Seconds sent in `Retry-After` with a `429`, such as the binding's `period`. */
+  /** Seconds sent in `Retry-After` with a rejection, such as the binding's `period`. */
   retryAfter?: number;
+  /**
+   * Status of the response to a rejected request, from 400 to 599. Defaults to `429`, for which
+   * the Minecraft client has no message of its own.
+   */
+  status?: number;
 }
 
 /**
@@ -27,7 +32,7 @@ export interface RateLimitBindingOptions<CTX extends GatewayContext = GatewayCon
 export function rateLimitBinding<CTX extends GatewayContext = GatewayContext>(
   options: RateLimitBindingOptions<CTX>,
 ): GatewayMiddleware<CTX> {
-  const { rules, retryAfter } = options;
+  const { rules, retryAfter, status = 429 } = options;
   if (!Array.isArray(rules) || rules.length === 0) {
     throw new TypeError('rules must contain at least one rule');
   }
@@ -45,6 +50,9 @@ export function rateLimitBinding<CTX extends GatewayContext = GatewayContext>(
   if (retryAfter !== undefined && (!Number.isSafeInteger(retryAfter) || retryAfter < 0)) {
     throw new TypeError('retryAfter must be a non-negative safe integer');
   }
+  if (!Number.isInteger(status) || status < 400 || status > 599) {
+    throw new TypeError('status must be an integer from 400 to 599');
+  }
 
   return async (context, next) => {
     // Resolve every key first, so an invalid key fails before any binding counts the request.
@@ -60,7 +68,7 @@ export function rateLimitBinding<CTX extends GatewayContext = GatewayContext>(
       if (!success) {
         const headers =
           retryAfter === undefined ? undefined : { 'Retry-After': String(retryAfter) };
-        return new Response('Too Many Requests', { status: 429, headers });
+        return new Response('Too Many Requests', { status, headers });
       }
     }
     return next();
